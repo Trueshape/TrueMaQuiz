@@ -24,6 +24,37 @@ async function resolvesToPublic(url: string): Promise<boolean> {
   return addresses.length > 0 && addresses.every((a) => isPublicIp(a.address));
 }
 
+/** The body, or null as soon as it passes the limit (a server may not declare its length). */
+async function readUpTo(res: Response, limit: number): Promise<Buffer | null> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body?.getReader();
+  if (!reader) return null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    size += value.length;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+}
+
+// Requests per player in the current ten seconds, on this server instance.
+const seen = new Map<string, { since: number; count: number }>();
+function tooMany(player: string): boolean {
+  const now = Date.now();
+  const entry = seen.get(player);
+  if (!entry || now - entry.since > 10_000) {
+    if (seen.size > 1000) seen.clear();
+    seen.set(player, { since: now, count: 1 });
+    return false;
+  }
+  return ++entry.count > 40;
+}
+
 /** Downloads a picture, following at most 3 redirects, each to an allowed address. */
 async function getPicture(start: string): Promise<Buffer | null> {
   const hit = pictures.get(start);
@@ -39,8 +70,8 @@ async function getPicture(start: string): Promise<Buffer | null> {
       continue;
     }
     if (!res.ok || Number(res.headers.get('content-length') ?? 0) > MAX_BYTES) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > MAX_BYTES) return null;
+    const buf = await readUpTo(res, MAX_BYTES);
+    if (!buf) return null;
     const picture = await normalizePicture(buf);
     if (pictures.size >= 20) pictures.delete(pictures.keys().next().value as string);
     pictures.set(start, picture);
@@ -59,6 +90,8 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as { sessionId?: unknown; playerId?: unknown; token?: unknown } | null;
   const ids = [body?.sessionId, body?.playerId, body?.token];
   if (!ids.every((v) => typeof v === 'string' && UUID.test(v))) return fail('invalid_request', 400);
+
+  if (tooMany(ids[1] as string)) return fail('too_many_requests', 429);
 
   const db = createClient(base, key, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data, error } = await db.rpc('player_reveal_source', { p_session_id: ids[0], p_player_id: ids[1], p_token: ids[2] });

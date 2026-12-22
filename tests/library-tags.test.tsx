@@ -15,7 +15,7 @@ vi.mock('@/lib/supabase', () => ({
   supabase: {
     from: (table: string) =>
       table === 'quizzes'
-        ? { select: () => ({ eq: () => ({ eq: () => ({ order: () => Promise.resolve({ data: quizzes, error: null }) }) }) }) }
+        ? { select: () => ({ eq: () => ({ eq: () => ({ order: () => ({ range: () => Promise.resolve({ data: quizzes.map((q) => ({ ...q, questions: [{ count: 3 }] })), error: null }) }) }) }) }) }
         : { select: () => ({ eq: () => Promise.resolve({ count: 3 }) }) },
   },
 }));

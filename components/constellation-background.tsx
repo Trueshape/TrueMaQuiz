@@ -149,7 +149,8 @@ export function ConstellationBackground() {
         }
       }
 
-      raf = requestAnimationFrame(draw);
+      // One still picture for people who ask for less motion.
+      if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) raf = requestAnimationFrame(draw);
     };
     draw();
 

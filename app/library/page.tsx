@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Zap, Search, Globe, Users, Play, MonitorPlay, ArrowRight, BookOpen } from 'lucide-react';
 import { supabase, type Quiz, getGuestSession } from '@/lib/supabase';
 import { createSession } from '@/lib/game-api';
+import { errorText } from '@/lib/errors';
 import { HeaderEnd } from '@/components/header-controls';
 import { TagBox } from '@/components/tag-box';
 import { countTags } from '@/lib/tags';
@@ -25,27 +26,25 @@ export default function LibraryPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from('quizzes')
-      .select('id, title, description, cover_image_url, created_by, created_at, is_public, tags')
-      .eq('is_public', true)
-      .eq('is_guest', false)
-      .order('created_at', { ascending: false });
-    if (error) {
-      toast({ title: 'Failed to load library', description: error.message, variant: 'destructive' });
-      setLoading(false);
-      return;
+    // One request for the quizzes and their question counts, a page at a time.
+    const all: (Quiz & { questions: { count: number }[] })[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase
+        .from('quizzes')
+        .select('id, title, description, cover_image_url, created_by, created_at, is_public, tags, questions(count)')
+        .eq('is_public', true)
+        .eq('is_guest', false)
+        .order('created_at', { ascending: false })
+        .range(from, from + 999);
+      if (error) {
+        toast({ title: 'Failed to load library', description: errorText(error.message), variant: 'destructive' });
+        setLoading(false);
+        return;
+      }
+      all.push(...((data ?? []) as unknown as typeof all));
+      if ((data ?? []).length < 1000) break;
     }
-    const list = (data || []) as Quiz[];
-    const counts = await Promise.all(
-      list.map(async (q) => {
-        const { count } = await supabase
-          .from('questions')
-          .select('id', { count: 'exact', head: true })
-          .eq('quiz_id', q.id);
-        return { ...q, question_count: count ?? 0 };
-      })
-    );
+    const counts = all.map(({ questions, ...q }) => ({ ...q, question_count: questions?.[0]?.count ?? 0 }));
     setQuizzes(counts);
     setLoading(false);
   }, [toast]);
@@ -69,7 +68,7 @@ export default function LibraryPage() {
     }
     const { session, error } = await createSession(quiz.id);
     if (error || !session) {
-      toast({ title: 'Failed to start session', description: error?.message, variant: 'destructive' });
+      toast({ title: 'Failed to start session', description: errorText(error?.message), variant: 'destructive' });
       return;
     }
     router.push(`/host/${session.id}`);
@@ -154,11 +153,11 @@ export default function LibraryPage() {
                   : 'Be the first to share a quiz with the community! Go to your dashboard and set a quiz as public.'}
               </p>
               {!hasFilters && (
-                <Link href="/dashboard">
-                  <Button className="gap-2">
+                <Button asChild className="gap-2">
+                  <Link href="/dashboard">
                     <ArrowRight className="w-4 h-4" /> Go to Dashboard
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               )}
             </CardContent>
           </Card>

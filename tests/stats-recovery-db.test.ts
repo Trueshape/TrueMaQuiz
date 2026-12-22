@@ -33,8 +33,17 @@ describe('a game with statistics and several right answers', () => {
 
   const host = (status: string, index: number | null, timer = false, finished = false) =>
     asAnon(() => call('host_update_session', [sessionId, hostToken, status, index, timer, !timer ? false : true, finished, false]));
-  const answer = (p: Json, chosen: number | null, open: string | null = null, chosenMany: number[] | null = null) =>
-    asAnon(() => call('submit_answer', [sessionId, p.player.id, p.token, chosen, null, null, open, null, chosenMany]));
+  // submit_answer no longer says how the answer went: read what was stored.
+  const stored = async (playerId: string) => {
+    const r = await db.query<{ points: number; is_correct: boolean }>(
+      `select a.points, a.is_correct from answers a join sessions s on s.id = a.session_id
+        where a.player_id = $1 and a.question_index = s.current_question_index`, [playerId]);
+    return r.rows[0];
+  };
+  const answer = async (p: Json, chosen: number | null, open: string | null = null, chosenMany: number[] | null = null) => {
+    await asAnon(() => call('submit_answer', [sessionId, p.player.id, p.token, chosen, null, null, open, null, chosenMany]));
+    return stored(p.player.id);
+  };
 
   beforeAll(async () => {
     db = await createDb();
@@ -178,7 +187,7 @@ describe('password recovery codes', () => {
       expect(await asAnon(() => call('reset_password_with_code', ['AnnaRossi', 'AAAA-AAAA-AAAA', 'password-123']))).toEqual({ ok: false, error: 'invalid_code' });
     }
     expect(await asAnon(() => call('reset_password_with_code', ['AnnaRossi', code, 'password-123']))).toEqual({ ok: false, error: 'too_many_attempts' });
-    await db.query(`update account_recovery set locked_until = now() - interval '1 minute'`);
+    await db.query(`update rate_events set at = now() - interval '2 hours'`);
     expect(await asAnon(() => call('reset_password_with_code', ['AnnaRossi', code, 'password-123']))).toEqual({ ok: true });
   });
 

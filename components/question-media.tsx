@@ -56,7 +56,7 @@ export function QuestionMedia({ imageUrl, videoUrl, videoHidden, videoVolume, au
             url={audioUrl!}
             startSeconds={audioStartMs ? Math.floor(audioStartMs / 1000) : undefined}
             autoplay={autoplay}
-            overlayLabel="Clicca per iniziare il quiz"
+            overlayLabel="Click to start the quiz"
           />
         </div>
       );
@@ -69,7 +69,7 @@ export function QuestionMedia({ imageUrl, videoUrl, videoHidden, videoVolume, au
         className={className}
         compact
         autoplay={autoplay}
-        overlayLabel="Clicca per ascoltare"
+        overlayLabel="Click to listen"
       />
     );
   }

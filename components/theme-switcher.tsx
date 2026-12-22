@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useCallback, useState, useRef } from 'react';
+import { useCloseOutside } from '@/hooks/use-close-outside';
 import { Palette, Check } from 'lucide-react';
 import { useTheme, THEMES, type ThemeId } from '@/components/theme-provider';
 import { cn } from '@/lib/utils';
@@ -11,13 +12,8 @@ export function ThemeSwitcher() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
+  const closePanel = useCallback(() => setOpen(false), []);
+  useCloseOutside(ref, closePanel);
 
   return (
     <div ref={ref} className="relative">
@@ -41,7 +37,7 @@ export function ThemeSwitcher() {
           'transition-all duration-200',
           open
             ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 scale-95 -translate-y-2 pointer-events-none'
+            : 'invisible opacity-0 scale-95 -translate-y-2 pointer-events-none'
         )}
       >
         <div className="p-1.5">

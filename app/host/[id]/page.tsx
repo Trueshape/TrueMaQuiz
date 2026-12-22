@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Users, Play, ArrowRight, Trophy, Check, X, RotateCcw, Share2, Info, Sliders, Type } from 'lucide-react';
 import { isRightOption, supabase, type Session, type Player, type Question, type Quiz } from '@/lib/supabase';
 import { getGameStats, getHostCode, getServerOffset, getHostToken, hostUpdate, type HostUpdate, type QuestionStats } from '@/lib/game-api';
+import { errorText } from '@/lib/errors';
 import { HeaderBack, HeaderEnd } from '@/components/header-controls';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -170,7 +171,7 @@ export default function HostPage() {
     if (error) {
       toast({
         title: 'Action failed',
-        description: error.message === 'invalid_host' ? 'This game can only be controlled from the device that created it.' : error.message,
+        description: error.message === 'invalid_host' ? 'This game can only be controlled from the device that created it.' : errorText(error.message),
         variant: 'destructive',
       });
       return false;
@@ -209,7 +210,7 @@ export default function HostPage() {
       if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.status, session?.current_question_index, session?.question_started_at]);
+  }, [session?.status, session?.current_question_index, session?.question_started_at, questions]);
 
   const startGame = async () => {
     if (players.length === 0) {
@@ -284,7 +285,7 @@ export default function HostPage() {
   return (
     <div className="min-h-screen bg-grid relative">
       <div className="absolute top-0 right-0 w-96 h-96 bg-primary/15 rounded-full blur-3xl" />
-      <div className="relative z-10 max-w-5xl mx-auto px-6 py-8">
+      <div className="relative z-10 scale-screen max-w-5xl mx-auto px-6 py-8">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
             <HeaderBack href="/dashboard" label="Back to my quizzes" />
@@ -300,7 +301,7 @@ export default function HostPage() {
             <div className="h-10 flex items-center px-3 rounded-lg bg-card border border-border font-mono font-bold text-sm tracking-wider">
               {code}
             </div>
-            <Button variant="outline" size="icon" onClick={() => { navigator.clipboard?.writeText(`${window.location.origin}/join/${code}`); toast({ title: 'Join link copied' }); }}>
+            <Button variant="outline" size="icon" title="Copy join link" aria-label="Copy join link" onClick={() => { navigator.clipboard?.writeText(`${window.location.origin}/join/${code}`); toast({ title: 'Join link copied' }); }}>
               <Share2 className="w-4 h-4" />
             </Button>
             <HeaderEnd account={false} />
@@ -403,13 +404,13 @@ export default function HostPage() {
 
 function LobbyView({ code, players, onStart }: { code: string; players: Player[]; onStart: () => void }) {
   return (
-    <div className="grid lg:grid-cols-2 gap-6">
+    <div className="grid md:grid-cols-2 gap-6">
       <Card className="bg-card/60 backdrop-blur">
         <CardContent className="p-8 text-center">
           <p className="text-sm text-muted-foreground mb-2">Room code</p>
           <div className="text-6xl font-extrabold tracking-[0.3em] font-mono mb-6 text-gradient">{code}</div>
-          <p className="text-sm text-muted-foreground mb-1">Players scan or visit</p>
-          <p className="text-sm font-mono text-primary mb-6">/join/{code}</p>
+          <p className="text-sm text-muted-foreground mb-1">Players visit</p>
+          <p className="text-sm font-mono text-primary mb-6">{typeof window !== 'undefined' ? window.location.host : ''}/join/{code}</p>
           <div className="flex items-center justify-center gap-2 text-muted-foreground">
             <Users className="w-4 h-4" />
             <span className="text-2xl font-bold text-foreground">{players.length}</span>
@@ -589,7 +590,7 @@ function HostReorderView({
       <div className="flex items-center justify-between mb-4">
         <span className="text-sm text-muted-foreground">Question {questionNumber} of {totalQuestions}</span>
         <div className="flex items-center gap-2">
-          <div className="flex-1 h-3 rounded-full bg-card overflow-hidden border border-border">
+          <div className="w-48 h-3 rounded-full bg-card overflow-hidden border border-border">
             <div className={cn('h-full transition-all duration-100', pct > 50 ? 'bg-emerald-500' : pct > 20 ? 'bg-amber-500' : 'bg-rose-500')} style={{ width: `${pct}%` }} />
           </div>
           <span className="text-2xl font-bold tabular-nums w-12 text-right">{seconds}s</span>
@@ -643,7 +644,7 @@ function HostOpenView({
       <div className="flex items-center justify-between mb-4">
         <span className="text-sm text-muted-foreground">Question {questionNumber} of {totalQuestions}</span>
         <div className="flex items-center gap-2">
-          <div className="flex-1 h-3 rounded-full bg-card overflow-hidden border border-border">
+          <div className="w-48 h-3 rounded-full bg-card overflow-hidden border border-border">
             <div className={cn('h-full transition-all duration-100', pct > 50 ? 'bg-emerald-500' : pct > 20 ? 'bg-amber-500' : 'bg-rose-500')} style={{ width: `${pct}%` }} />
           </div>
           <span className="text-2xl font-bold tabular-nums w-12 text-right">{seconds}s</span>

@@ -196,14 +196,14 @@ export function parseQuizText(input: string): ParseResult {
 
       if (/^Time:\s*/i.test(l)) {
         const secs = parseInt(l.replace(/^Time:\s*/i, '').trim());
-        if (!isNaN(secs) && secs > 0) time_limit_ms = secs * 1000;
+        if (!isNaN(secs) && secs > 0) time_limit_ms = Math.min(120, Math.max(5, secs)) * 1000;
         i++;
         continue;
       }
 
       if (/^Points:\s*/i.test(l)) {
         const pts = parseInt(l.replace(/^Points:\s*/i, '').trim());
-        if (!isNaN(pts) && pts >= 0) points_value = pts;
+        if (!isNaN(pts) && pts >= 0) points_value = Math.min(10000, pts);
         i++;
         continue;
       }
@@ -315,6 +315,10 @@ export function parseQuizText(input: string): ParseResult {
       if (open_answers.length === 0) {
         return { ok: false, error: `Question "${prompt}" needs at least one accepted answer (use "A:" lines).` };
       }
+    } else if (type === 'reorder') {
+      if (options.length < 3 || options.length > 10) {
+        return { ok: false, error: `Reorder question "${prompt}" needs 3 to 10 items.` };
+      }
     } else if (type === 'blanks') {
       const gaps = parseBlanks(prompt).answers;
       if (gaps.length === 0 || gaps.length > MAX_BLANKS || gaps.some((g) => g.length === 0)) {
@@ -323,6 +327,9 @@ export function parseQuizText(input: string): ParseResult {
     } else if (type === 'mc') {
       if (options.length < 2) {
         return { ok: false, error: `Multiple-choice question "${prompt}" needs at least 2 options.` };
+      }
+      if (options.length > 6) {
+        return { ok: false, error: `Multiple-choice question "${prompt}" can have at most 6 options.` };
       }
       if (!hasCorrect) {
         return { ok: false, error: `Multiple-choice question "${prompt}" needs a correct answer marked with "*".` };

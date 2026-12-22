@@ -37,7 +37,7 @@ describe('live game safety', () => {
     quizId = created.quiz.id;
     token = created.token;
     await save();
-    const s = await asAnon(() => call('create_session', [quizId, 'LIV234']));
+    const s = await asAnon(() => call('create_session', [quizId, 'LIV234', token]));
     sessionId = s.session.id;
     hostToken = s.host_token;
   }, 120000);

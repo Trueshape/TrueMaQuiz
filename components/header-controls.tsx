@@ -7,6 +7,9 @@ import { supabase, getGuestSession, clearGuestSession } from '@/lib/supabase';
 import { deleteQuiz } from '@/lib/game-api';
 import { getMyProfile } from '@/lib/profile';
 import { Button } from '@/components/ui/button';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { VolumeControl } from '@/components/volume-control';
 import { ThemeSwitcher } from '@/components/theme-switcher';
 
@@ -58,9 +61,13 @@ function useAccount(enabled: boolean) {
     };
   }, [enabled]);
 
-  const logout = async () => {
+  const [confirm, setConfirm] = useState<number | null>(null);
+
+  const logout = async (confirmed = false) => {
     const guest = getGuestSession();
     if (guest) {
+      // Leaving a guest session deletes its quizzes: ask first.
+      if (!confirmed && guest.quizIds.length > 0) return setConfirm(guest.quizIds.length);
       await Promise.all(guest.quizIds.map((id) => deleteQuiz(id, guest.quizTokens?.[id] ?? null)));
       clearGuestSession();
     } else {
@@ -69,7 +76,7 @@ function useAccount(enabled: boolean) {
     window.location.assign('/');
   };
 
-  return { account, logout };
+  return { account, logout, confirm, setConfirm };
 }
 
 type HeaderEndProps = {
@@ -81,10 +88,24 @@ type HeaderEndProps = {
 };
 
 export function HeaderEnd({ account: withAccount = true, home = true, homeLabel = 'Home' }: HeaderEndProps) {
-  const { account, logout } = useAccount(withAccount);
+  const { account, logout, confirm, setConfirm } = useAccount(withAccount);
 
   return (
     <div className="flex items-center gap-1">
+      <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete your guest quizzes?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Logging out permanently deletes {confirm === 1 ? 'your quiz' : `your ${confirm} quizzes`}. To keep them, create an account first from the home page.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => logout(true)}>Delete and log out</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <ThemeSwitcher />
       <VolumeControl />
       {home && (
@@ -95,7 +116,7 @@ export function HeaderEnd({ account: withAccount = true, home = true, homeLabel 
         </Button>
       )}
       {account && (
-        <Button variant="ghost" size="icon" onClick={logout} title="Log out" aria-label="Log out">
+        <Button variant="ghost" size="icon" onClick={() => logout()} title="Log out" aria-label="Log out">
           <LogOut className="w-4 h-4" />
         </Button>
       )}

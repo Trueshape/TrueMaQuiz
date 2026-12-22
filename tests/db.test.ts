@@ -198,10 +198,16 @@ describe('a live game', () => {
     asAnon(() =>
       call('host_update_session', [sessionId, flags.token ?? hostToken, status, index, !!flags.timer, !!flags.started, !!flags.finished, !!flags.reset])
     );
-  const answer = (player: Json, ...args: unknown[]) =>
-    asAnon(() =>
+  // submit_answer no longer says how the answer went: read what was stored.
+  const answer = async (player: Json, ...args: unknown[]) => {
+    await asAnon(() =>
       call('submit_answer', [sessionId, player.player.id, player.token, args[0] ?? null, args[1] ?? null, args[2] ?? null, args[3] ?? null])
     );
+    const r = await db.query<{ points: number; is_correct: boolean }>(
+      `select a.points, a.is_correct from answers a join sessions s on s.id = a.session_id
+        where a.player_id = $1 and a.question_index = s.current_question_index`, [player.player.id]);
+    return r.rows[0];
+  };
 
   beforeAll(async () => {
     const created = await asAnon(() => call('create_quiz', ['Game quiz', null, 'G']));
@@ -270,7 +276,12 @@ describe('a live game', () => {
     r = await answer(ann, null, 40);
     expect(r).toMatchObject({ is_correct: true, points: 1000 });
     await host('question', 2, { timer: true });
-    r = await answer(ann, null, null, [0, 2, 1]);
+    // Players see the items shuffled: pick the shown positions that mean stored order [0, 2, 1].
+    const { rows } = await db.query<{ perm: number[] }>(
+      `select g_reorder_perm($1, id, 3) as perm from questions where quiz_id=$2 and type='reorder'`,
+      [sessionId, quizId],
+    );
+    r = await answer(ann, null, null, [0, 2, 1].map((i) => rows[0].perm.indexOf(i)));
     expect(r).toMatchObject({ is_correct: false, points: 333 });
     await host('question', 3, { timer: true });
     r = await answer(ann, null, null, null, 'ROMA');
@@ -299,11 +310,11 @@ describe('a live game', () => {
     }
   });
 
-  it('answers of others are hidden while a question runs and shown afterwards', async () => {
+  it('the answers of players are never readable from the table', async () => {
     await db.query(`update sessions set status='question', question_started_at = now() where id=$1`, [sessionId]);
     expect((await asAnon(() => db.query(`select id from answers where session_id=$1`, [sessionId]))).rows).toHaveLength(0);
     await host('leaderboard', null);
-    expect((await asAnon(() => db.query(`select id from answers where session_id=$1`, [sessionId]))).rows.length).toBeGreaterThan(0);
+    expect((await asAnon(() => db.query(`select id from answers where session_id=$1`, [sessionId]))).rows).toHaveLength(0);
   });
 
   it('restart clears scores and answers, and a started game cannot be joined', async () => {

@@ -22,6 +22,7 @@ import { HeaderEnd } from '@/components/header-controls';
 import { useAudio } from '@/components/audio-provider';
 import { supabase, getGuestSession, setGuestSession } from '@/lib/supabase';
 import { nicknameAvailable } from '@/lib/profile';
+import { claimGuestQuizzes } from '@/lib/game-api';
 import { createRecoveryCode, nicknameEmail, nicknameUsesEmail } from '@/lib/recovery';
 import { RecoveryCodeDialog } from '@/components/recovery-code-box';
 import { useToast } from '@/hooks/use-toast';
@@ -53,10 +54,7 @@ export default function Home() {
 
   useEffect(() => {
     const guest = getGuestSession();
-    if (guest) {
-      setGuestUser({ nickname: guest.nickname });
-      return;
-    }
+    if (guest) setGuestUser({ nickname: guest.nickname });
     supabase.auth.getSession().then(({ data }) => {
       if (data.session) {
         const meta = data.session.user.user_metadata;
@@ -118,6 +116,7 @@ export default function Home() {
       }
       if (data.user) {
         toast({ title: `Welcome, ${nick}!` });
+        if (data.session) await claimGuestQuizzes();
         // Show the recovery code once before going on (straight on if it could not be made).
         const code = data.session ? await createRecoveryCode() : null;
         if (code) setNewCode(code);
@@ -139,6 +138,7 @@ export default function Home() {
         return;
       }
       if (data.user) {
+        await claimGuestQuizzes();
         toast({ title: `Welcome back, ${data.user.user_metadata?.nickname ?? nick}!` });
         router.push('/dashboard');
       }
@@ -178,7 +178,7 @@ export default function Home() {
       <div className="absolute top-0 left-1/4 w-96 h-96 bg-primary/30 rounded-full blur-3xl animate-float" />
       <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-accent/20 rounded-full blur-3xl animate-float" style={{ animationDelay: '2s' }} />
 
-      <div className="relative z-10 max-w-6xl mx-auto px-6 py-8">
+      <div className="scale-screen relative z-10 max-w-6xl mx-auto px-6 py-8">
         <nav className="flex items-center justify-between mb-20">
           <Link href="/" className="flex items-center gap-2" title="Home" aria-label="TrueMaQuiz home">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary to-accent flex items-center justify-center">
@@ -189,18 +189,18 @@ export default function Home() {
           <HeaderEnd home={false} />
         </nav>
 
-        <div className="grid lg:grid-cols-2 gap-12 items-center">
+        <div className="grid md:grid-cols-2 gap-8 items-center">
           <div className="animate-slide-up">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-sm mb-6">
               <Sparkles className="w-3.5 h-3.5" />
               Real-time multiplayer quizzes
             </div>
-            <h1 className="text-5xl md:text-6xl font-extrabold leading-[1.05] tracking-tight mb-6">
+            <h1 className="text-4xl font-extrabold leading-[1.05] tracking-tight mb-6">
               Run live quiz games<br />
               <span className="text-gradient">your friends will love</span>
             </h1>
             <p className="text-lg text-muted-foreground mb-8 max-w-md">
-              Build quizzes with multiple-choice and true/false questions, share a room code,
+              Build quizzes with nine kinds of questions, share a room code,
               and watch the leaderboard update in real time as players race to answer.
             </p>
             <div className="flex flex-wrap gap-3">
@@ -220,7 +220,7 @@ export default function Home() {
           </div>
 
           <div className="space-y-4">
-            {!currentUser && !guestUser && (
+            {!currentUser && (
               <Card className="bg-card/60 backdrop-blur border-primary/20 animate-slide-up">
                 <CardContent className="p-6">
                   <div className="flex gap-2 mb-4 p-1 rounded-lg bg-muted/50">
@@ -236,12 +236,12 @@ export default function Home() {
                     >
                       Register
                     </button>
-                    <button
+                    {!guestUser && <button
                       onClick={() => setAuthMode('guest')}
                       className={`flex-1 py-2 text-sm font-medium rounded-md transition-colors flex items-center justify-center gap-1.5 ${authMode === 'guest' ? 'bg-amber-500/20 shadow-sm text-amber-500' : 'text-muted-foreground'}`}
                     >
                       <UserX className="w-3.5 h-3.5" /> Guest
-                    </button>
+                    </button>}
                   </div>
 
                   {authMode === 'guest' ? (
@@ -274,8 +274,9 @@ export default function Home() {
                     <form onSubmit={handleAuth} className="space-y-3">
                       <RecoveryCodeDialog code={newCode} onDone={() => router.push('/dashboard')} />
                       <div>
-                        <label className="text-sm font-medium mb-1.5 block">{authMode === 'login' ? 'Nickname or email' : 'Nickname'}</label>
+                        <label htmlFor="auth-name" className="text-sm font-medium mb-1.5 block">{authMode === 'login' ? 'Nickname or email' : 'Nickname'}</label>
                         <Input
+                          id="auth-name"
                           value={nickname}
                           onChange={(e) => setNickname(e.target.value)}
                           placeholder={authMode === 'login' ? 'Your nickname' : '4–20 characters'}
@@ -284,8 +285,9 @@ export default function Home() {
                         />
                       </div>
                       <div>
-                        <label className="text-sm font-medium mb-1.5 block">Password</label>
+                        <label htmlFor="auth-password" className="text-sm font-medium mb-1.5 block">Password</label>
                         <Input
+                          id="auth-password"
                           type="password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
@@ -329,7 +331,7 @@ export default function Home() {
                     maxLength={6}
                     className="text-center text-3xl font-bold tracking-[0.5em] h-16 uppercase"
                   />
-                  <Button type="submit" size="lg" className="w-full h-12 text-base gap-2" disabled={code.trim().length === 0}>
+                  <Button type="submit" size="lg" className="w-full h-12 text-base gap-2" disabled={code.trim().length !== 6}>
                     Join <ArrowRight className="w-4 h-4" />
                   </Button>
                 </form>

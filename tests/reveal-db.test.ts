@@ -48,8 +48,17 @@ describe('scoring of dezoom, blocky and blanks on the server', () => {
   // Pretends the question started `ms` milliseconds ago.
   const startedAgo = (ms: number) =>
     db.query(`update sessions set question_started_at = clock_timestamp() - make_interval(secs => $2::numeric / 1000) where id = $1`, [sessionId, ms]);
-  const answer = (p: Json, text: string | null, blankTexts: string[] | null = null) =>
-    asAnon(() => call('submit_answer', [sessionId, p.player.id, p.token, null, null, null, text, blankTexts]));
+  // submit_answer no longer says how the answer went: read what was stored.
+  const stored = async (playerId: string) => {
+    const r = await db.query<{ points: number; is_correct: boolean }>(
+      `select a.points, a.is_correct from answers a join sessions s on s.id = a.session_id
+        where a.player_id = $1 and a.question_index = s.current_question_index`, [playerId]);
+    return r.rows[0];
+  };
+  const answer = async (p: Json, text: string | null, blankTexts: string[] | null = null) => {
+    await asAnon(() => call('submit_answer', [sessionId, p.player.id, p.token, null, null, null, text, blankTexts]));
+    return stored(p.player.id);
+  };
 
   beforeAll(async () => {
     db = await createDb();
@@ -133,7 +142,8 @@ describe('scoring of dezoom, blocky and blanks on the server', () => {
 
   it('old clients that send seven arguments still work', async () => {
     await host('question', 0, true);
-    const r = await asAnon(() => call('submit_answer', [sessionId, players[4].player.id, players[4].token, null, null, null, 'Colosseo']));
+    await asAnon(() => call('submit_answer', [sessionId, players[4].player.id, players[4].token, null, null, null, 'Colosseo']));
+      const r = await stored(players[4].player.id);
     expect(r.is_correct).toBe(true);
   });
 });

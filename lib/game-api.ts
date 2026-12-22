@@ -4,6 +4,7 @@ import {
   addGuestQuizId,
   getGuestQuizToken,
   getGuestSession,
+  clearGuestSession,
   type Quiz,
   type Session,
   type Player,
@@ -72,7 +73,11 @@ export function getServerOffset(): Promise<number> {
 export async function createSession(quizId: string): Promise<{ session: Session | null; error: ApiError | null }> {
   let lastError: ApiError | null = null;
   for (let attempt = 0; attempt < 5; attempt++) {
-    const { data, error } = await supabase.rpc('create_session', { p_quiz_id: quizId, p_code: generateRoomCode() });
+    const args = { p_quiz_id: quizId, p_code: generateRoomCode() };
+    const quizToken = getGuestQuizToken(quizId);
+    let { data, error } = await supabase.rpc('create_session', quizToken ? { ...args, p_quiz_token: quizToken } : args);
+    // A database without the newest migration does not take the token yet.
+    if (error?.code === 'PGRST202') ({ data, error } = await supabase.rpc('create_session', args));
     if (!error && data) {
       const result = data as { session: Session; host_token: string; code: string };
       write('local', hostKey(result.session.id), result.host_token);
@@ -112,7 +117,8 @@ export type AnswerPayload = {
   chosenIndices?: number[];
 };
 
-export type AnswerResult = { points: number; is_correct: boolean; score: number };
+/** The server only confirms: whether the answer was right is shown when the question ends. */
+export type AnswerResult = { received?: boolean };
 
 export async function submitAnswer(
   sessionId: string,
@@ -193,6 +199,19 @@ export async function saveQuiz(
     p_questions: questions,
   });
   return { error };
+}
+
+/** Gives the quizzes of this tab's guest session to the account that just signed in. */
+export async function claimGuestQuizzes(): Promise<boolean> {
+  const guest = getGuestSession();
+  if (!guest) return true;
+  const ids = guest.quizIds.filter((id) => guest.quizTokens?.[id]);
+  if (ids.length) {
+    const { error } = await supabase.rpc('claim_guest_quizzes', { p_ids: ids, p_tokens: ids.map((id) => guest.quizTokens[id]) });
+    if (error) return false;
+  }
+  clearGuestSession();
+  return true;
 }
 
 export async function deleteQuiz(quizId: string, token: string | null = getGuestQuizToken(quizId)): Promise<{ error: ApiError | null }> {

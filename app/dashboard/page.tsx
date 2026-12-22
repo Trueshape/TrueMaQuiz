@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Plus, Zap, Trophy, Users, MoreVertical, Play, ArrowRight, MonitorPlay, Trash2, UserX, Globe, Lock, Twitter, Facebook, Upload } from 'lucide-react';
 import { supabase, type Quiz, getGuestSession, removeGuestQuizId } from '@/lib/supabase';
 import { HelpTip } from '@/components/help-tip';
-import { createQuiz as createQuizRpc, createSession, deleteQuiz, saveQuiz, setQuizPublic } from '@/lib/game-api';
+import { createQuiz as createQuizRpc, claimGuestQuizzes, createSession, deleteQuiz, saveQuiz, setQuizPublic } from '@/lib/game-api';
 import { HeaderEnd } from '@/components/header-controls';
 import { getMyProfile } from '@/lib/profile';
 import { Button } from '@/components/ui/button';
@@ -25,6 +25,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { useToast } from '@/hooks/use-toast';
+import { errorText } from '@/lib/errors';
 
 type QuizWithCount = Quiz & { question_count: number; first_question_image?: string | null };
 
@@ -47,30 +48,15 @@ export default function DashboardPage() {
 
   const isGuest = !!guestNickname;
 
-  // Clean up guest quizzes when the tab/window is closed
   useEffect(() => {
-    const cleanup = () => {
-      const session = getGuestSession();
-      if (!session || session.quizIds.length === 0) return;
-      const ids = session.quizIds;
-      // Use sendBeacon or synchronous fetch for cleanup (best-effort)
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL as string;
-      const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY as string;
-      const url = `${supabaseUrl}/rest/v1/quizzes?id=in.(${ids.join(',')})&is_guest=eq.true`;
-      navigator.sendBeacon(url + `&apikey=${supabaseKey}`, '');
-    };
-    window.addEventListener('beforeunload', cleanup);
-    return () => window.removeEventListener('beforeunload', cleanup);
-  }, []);
-
-  useEffect(() => {
-    const guest = getGuestSession();
-    if (guest) {
-      setGuestNickname(guest.nickname);
-      setAuthLoading(false);
-      return;
-    }
     supabase.auth.getSession().then(async ({ data }) => {
+      const guest = getGuestSession();
+      // A guest who signed in (also through Google) keeps their quizzes.
+      if (guest && !(data.session && (await claimGuestQuizzes()))) {
+        setGuestNickname(guest.nickname);
+        setAuthLoading(false);
+        return;
+      }
       if (!data.session) {
         router.push('/');
         setAuthLoading(false);
@@ -158,7 +144,7 @@ export default function DashboardPage() {
     const { quiz, error } = await createQuizRpc(newTitle.trim(), newDesc.trim() || null);
     setCreating(false);
     if (error || !quiz) {
-      toast({ title: 'Failed to create quiz', description: error?.message, variant: 'destructive' });
+      toast({ title: 'Failed to create quiz', description: errorText(error?.message), variant: 'destructive' });
       return;
     }
     setCreateOpen(false);
@@ -170,7 +156,7 @@ export default function DashboardPage() {
   const handleImportQuiz = async (parsed: ParsedQuiz) => {
     const { quiz, error } = await createQuizRpc(parsed.title, parsed.description || null);
     if (error || !quiz) {
-      toast({ title: 'Failed to create quiz', description: error?.message, variant: 'destructive' });
+      toast({ title: 'Failed to create quiz', description: errorText(error?.message), variant: 'destructive' });
       throw error;
     }
 
@@ -232,7 +218,7 @@ export default function DashboardPage() {
     }
     const { session, error } = await createSession(quiz.id);
     if (error || !session) {
-      toast({ title: 'Failed to start session', description: error?.message, variant: 'destructive' });
+      toast({ title: 'Failed to start session', description: errorText(error?.message), variant: 'destructive' });
       return;
     }
     router.push(`/host/${session.id}`);
@@ -284,7 +270,7 @@ export default function DashboardPage() {
             <div>
               <h1 className="text-2xl font-bold">My Quizzes</h1>
               <p className="text-sm text-muted-foreground">
-                {isGuest ? 'Guest session — quizzes lost on tab close.' : 'Create, edit, and host live quiz games.'}
+                {isGuest ? 'Guest session — quizzes are temporary.' : 'Create, edit, and host live quiz games.'}
               </p>
             </div>
           </div>
@@ -312,8 +298,8 @@ export default function DashboardPage() {
             <div>
               <p className="text-sm font-medium text-amber-600">Guest mode active</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Your quizzes are saved temporarily. They will be deleted when you close or refresh this tab.
-                <Link href="/" className="text-primary underline ml-1">Create an account</Link> to save them permanently.
+                Your quizzes are saved temporarily: they are lost when you close this tab and deleted after 7 days.
+                <Link href="/" className="text-primary underline ml-1">Create an account</Link> to keep them.
               </p>
             </div>
           </div>
@@ -376,11 +362,12 @@ export default function DashboardPage() {
                     </div>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0">
+                        <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label={`Options for ${quiz.title}`}>
                           <MoreVertical className="w-4 h-4" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        {!isGuest && quiz.is_public && (<>
                         <DropdownMenuItem
                           onClick={() => {
                             const url = `${window.location.origin}/practice/${quiz.id}`;
@@ -399,6 +386,7 @@ export default function DashboardPage() {
                           <Facebook className="w-4 h-4 mr-2" /> Share on Facebook
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
+                        </>)}
                         <DropdownMenuItem className="text-destructive" onClick={() => setDeleteTarget(quiz)}>
                           <Trash2 className="w-4 h-4 mr-2" /> Delete
                         </DropdownMenuItem>

@@ -17,6 +17,7 @@ export async function createDb(options: { upTo?: string } = {}): Promise<PGlite>
     CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
       SELECT coalesce(NULLIF(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
     CREATE TABLE auth.users (id uuid primary key, email text, encrypted_password text, raw_user_meta_data jsonb NOT NULL DEFAULT '{}');
+    CREATE TABLE auth.sessions (id uuid DEFAULT gen_random_uuid() primary key, user_id uuid);
     -- pgcrypto is not available in PGlite: these stand-ins keep its contract
     -- (crypt(password, hash) = hash when the password is right) without the real maths.
     CREATE SCHEMA extensions;

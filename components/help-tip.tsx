@@ -41,7 +41,7 @@ export function HelpTip({ children, label = 'More information', className }: { c
         }}
         onFocus={() => setHover(true)}
         onBlur={() => setHover(false)}
-        className="w-4 h-4 rounded-full border border-muted-foreground/60 text-[10px] font-bold leading-none text-muted-foreground hover:text-foreground hover:border-foreground flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="relative after:absolute after:-inset-1 w-4 h-4 rounded-full border border-muted-foreground/60 text-[10px] font-bold leading-none text-muted-foreground hover:text-foreground hover:border-foreground flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         ?
       </button>

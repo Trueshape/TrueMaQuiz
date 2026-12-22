@@ -123,7 +123,7 @@ export function TagBox({
             #{tag}
             <button
               type="button"
-              className="rounded-full p-0.5 hover:bg-primary/20"
+              className="relative after:absolute after:-inset-1.5 rounded-full p-0.5 hover:bg-primary/20"
               aria-label={`Remove tag ${tag}`}
               onClick={(e) => {
                 e.stopPropagation();

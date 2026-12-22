@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Plus, Trash2, GripVertical, Image as ImageIcon, Save, Check, X, Info, Sliders, Type, List, ArrowUp, ArrowDown, ArrowRight as ArrowRightIcon, Play, Copy, ZoomOut, Grid3x3, TextCursorInput } from 'lucide-react';
@@ -23,6 +23,12 @@ import { AcceptedAnswers, RevealSettings } from '@/components/reveal-editor';
 import { ImageUrlField, UploadButton, UPLOAD_HELP } from '@/components/image-field';
 import { HelpTip } from '@/components/help-tip';
 import { QuizStatsCard } from '@/components/game-stats';
+import { ToastAction } from '@/components/ui/toast';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { NumberField } from '@/components/number-field';
+import { errorText } from '@/lib/errors';
 
 type QuestionDraft = {
   id?: string;
@@ -115,8 +121,44 @@ export default function QuizEditorPage() {
     });
   }, [router]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // Unsaved changes: what was last loaded or saved, against what is on screen.
+  const snapshot = JSON.stringify([title, description, coverImage, tags, tagText, questions]);
+  const [saved, setSaved] = useState<string | null>(null);
+  const justLoaded = useRef(false);
+  useEffect(() => {
+    if (justLoaded.current) {
+      justLoaded.current = false;
+      setSaved(snapshot);
+    }
+  }, [snapshot, loading]);
+  const dirty = saved !== null && saved !== snapshot;
+  const [leaveTo, setLeaveTo] = useState<(() => void) | null>(null);
+  useEffect(() => {
+    if (!dirty) return;
+    const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    // In-app links and Log out ask with our own dialog before the changes are lost.
+    const onClick = (e: MouseEvent) => {
+      const el = (e.target as HTMLElement).closest('a[href], button[aria-label="Log out"]') as HTMLElement | null;
+      if (!el || el.getAttribute('target') === '_blank' || el.dataset.leave) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setLeaveTo(() => () => {
+        window.removeEventListener('beforeunload', onUnload);
+        setSaved(null);
+        setTimeout(() => el.click(), 0);
+      });
+    };
+    window.addEventListener('beforeunload', onUnload);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [dirty]);
+
+  // silent: reload after a save without swapping the page for the loading screen.
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     const [{ data: q }, { data: qs }] = await Promise.all([
       supabase.from('quizzes').select('*').eq('id', quizId).maybeSingle(),
       supabase.from('questions').select('*').eq('quiz_id', quizId).order('position', { ascending: true }),
@@ -165,6 +207,7 @@ export default function QuizEditorPage() {
         solution_image_url: x.solution_image_url ?? '',
       }))
     );
+    justLoaded.current = true;
     setLoading(false);
   }, [quizId, router, toast]);
 
@@ -228,7 +271,19 @@ export default function QuizEditorPage() {
   };
 
   const removeQuestion = (idx: number) => {
+    const removed = questions[idx];
     setQuestions((qs) => qs.filter((_, i) => i !== idx).map((q, i) => ({ ...q, position: i })));
+    toast({
+      title: `Question ${idx + 1} deleted`,
+      action: (
+        <ToastAction
+          altText="Undo delete"
+          onClick={() => setQuestions((qs) => [...qs.slice(0, idx), removed, ...qs.slice(idx)].map((q, i) => ({ ...q, position: i })))}
+        >
+          Undo
+        </ToastAction>
+      ),
+    });
   };
 
   // Drag a card by its handle and drop it on another card to put it there.
@@ -371,7 +426,7 @@ export default function QuizEditorPage() {
     if (saveErr) {
       toast({
         title: 'Failed to save quiz',
-        description: saveErr.message === 'quiz_in_live_game' ? 'A game of this quiz is running. Save again when it ends.' : saveErr.message,
+        description: errorText(saveErr.message),
         variant: 'destructive',
       });
       setSaving(false);
@@ -380,7 +435,7 @@ export default function QuizEditorPage() {
     setTagText('');
     toast({ title: 'Quiz saved', description: `${questions.length} question${questions.length !== 1 ? 's' : ''}` });
     setSaving(false);
-    await load();
+    await load(true);
     return true;
   };
 
@@ -394,6 +449,18 @@ export default function QuizEditorPage() {
 
   return (
     <div className="min-h-screen relative">
+      <AlertDialog open={!!leaveTo} onOpenChange={(open) => { if (!open) setLeaveTo(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
+            <AlertDialogDescription>Your changes to this quiz have not been saved.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => leaveTo?.()}>Discard changes</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <div className="fixed inset-0 bg-grid pointer-events-none" />
       <div className="fixed top-0 right-0 w-96 h-96 bg-primary/15 rounded-full blur-3xl pointer-events-none" />
 
@@ -405,7 +472,7 @@ export default function QuizEditorPage() {
             <HeaderBack href="/dashboard" label="Back to my quizzes" />
             <div>
               <h1 className="text-xl font-bold">Edit quiz</h1>
-              <p className="text-xs text-muted-foreground">{questions.length} question{questions.length === 1 ? '' : 's'}</p>
+              <p className="text-xs text-muted-foreground">{questions.length} question{questions.length === 1 ? '' : 's'}{dirty && ' · not saved'}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -416,7 +483,7 @@ export default function QuizEditorPage() {
                 </Link>
               </Button>
             )}
-            <Button variant="ghost" size="icon" onClick={saveAll} disabled={saving} title="Save" aria-label="Save">
+            <Button variant="ghost" size="icon" onClick={() => saveAll()} disabled={saving} title="Save" aria-label="Save">
               <Save className={saving ? 'w-4 h-4 animate-pulse' : 'w-4 h-4'} />
             </Button>
             <HeaderEnd />
@@ -460,11 +527,11 @@ export default function QuizEditorPage() {
               <CardContent className="space-y-4">
                 <div>
                   <label className="text-sm font-medium mb-1.5 block">Title</label>
-                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Quiz title" />
+                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Quiz title" aria-label="Title" />
                 </div>
                 <div>
                   <label className="text-sm font-medium mb-1.5 block">Description</label>
-                  <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Short description" rows={2} />
+                  <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Short description" rows={2} aria-label="Description" />
                 </div>
                 <div>
                   <label htmlFor="quiz-tags" className="text-sm font-medium mb-1.5 block">Tags</label>
@@ -484,7 +551,7 @@ export default function QuizEditorPage() {
                 </div>
                 <div>
                   <label className="text-sm font-medium mb-1.5 block">Cover image URL (optional)</label>
-                  <Input value={coverImage} onChange={(e) => setCoverImage(e.target.value)} placeholder="https://..." />
+                  <Input value={coverImage} onChange={(e) => setCoverImage(e.target.value)} placeholder="https://..." aria-label="Cover image URL" />
                   {coverImage && (
                     <div className="mt-2 rounded-lg overflow-hidden border border-border h-32 bg-card">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -603,8 +670,8 @@ function QuestionCard({
     if (question.options.length <= 3) return;
     const next = question.options.filter((_, idx) => idx !== i);
     let correct = question.correct_index;
-    if (correct >= next.length) correct = next.length - 1;
     if (i < correct) correct -= 1;
+    if (correct >= next.length) correct = next.length - 1;
     // Several right answers: drop the removed one and shift the ones after it.
     const many = question.correct_indices?.filter((c) => c !== i).map((c) => (c > i ? c - 1 : c)) ?? null;
     onChange({ options: next, correct_index: correct, correct_indices: many && many.length ? many : many ? [0] : null });
@@ -649,7 +716,7 @@ function QuestionCard({
                 drag.onStart();
               }}
               onDragEnd={drag.onEnd}
-              className="cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground"
+              className="p-1 -m-1 cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground"
             >
               <GripVertical className="w-4 h-4" />
             </span>
@@ -783,30 +850,34 @@ function QuestionCard({
             <label className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
               Answer options
               {isMC && <span className="text-muted-foreground/60">({question.options.length}/6)</span>}
-              <HelpTip>Tap an option to mark it as the right one.{isMC && ' Multiple choice has 3 to 6 options.'}</HelpTip>
+              <HelpTip>Tap the letter of an option to mark it as the right one.{isMC && ' Multiple choice has 3 to 6 options.'}</HelpTip>
             </label>
             <div className="space-y-2">
               {options.map((opt, i) => (
                 <div key={i} className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => pickRight(i)}
-                    aria-pressed={isRight(i)}
+                  <div
                     className={cn(
-                      'flex-1 flex items-center gap-2 px-3 py-2.5 rounded-lg border text-left transition-colors',
+                      'flex-1 flex items-center gap-2 px-3 py-2 rounded-lg border transition-colors',
                       OPTION_COLORS[i % OPTION_COLORS.length],
                       isRight(i) && 'ring-2 ring-primary'
                     )}
                   >
-                    <span className={cn(
-                      'w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-xs font-bold',
-                      isRight(i) ? 'bg-primary text-primary-foreground' : 'bg-background/50'
-                    )}>
-                      {isRight(i) ? <Check className="w-3 h-3" /> : String.fromCharCode(65 + i)}
-                    </span>
-                    {isTF ? (
-                      <span className="text-sm font-medium">{opt}</span>
-                    ) : (
+                    <button
+                      type="button"
+                      onClick={() => pickRight(i)}
+                      aria-pressed={isRight(i)}
+                      aria-label={isTF ? undefined : `Mark option ${String.fromCharCode(65 + i)} as right`}
+                      className={cn('flex items-center gap-2 text-left', isTF && 'flex-1')}
+                    >
+                      <span className={cn(
+                        'w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-xs font-bold',
+                        isRight(i) ? 'bg-primary text-primary-foreground' : 'bg-background/50'
+                      )}>
+                        {isRight(i) ? <Check className="w-3 h-3" /> : String.fromCharCode(65 + i)}
+                      </span>
+                      {isTF && <span className="text-sm font-medium">{opt}</span>}
+                    </button>
+                    {!isTF && (
                       <input
                         value={opt}
                         onChange={(e) => setMCOption(i, e.target.value)}
@@ -814,9 +885,9 @@ function QuestionCard({
                         className="flex-1 bg-transparent outline-none text-sm"
                       />
                     )}
-                  </button>
+                  </div>
                   {!isTF && question.options.length > 3 && (
-                    <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" onClick={() => removeOption(i)}>
+                    <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" onClick={() => removeOption(i)} aria-label={`Remove option ${String.fromCharCode(65 + i)}`}>
                       <X className="w-4 h-4" />
                     </Button>
                   )}
@@ -853,27 +924,15 @@ function QuestionCard({
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Min value</label>
-                <Input
-                  type="number"
-                  value={question.slider_min}
-                  onChange={(e) => onChange({ slider_min: parseInt(e.target.value) || 0 })}
-                />
+                <NumberField aria-label="Min value" value={question.slider_min} onChange={(slider_min) => onChange({ slider_min })} />
               </div>
               <div>
                 <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Max value</label>
-                <Input
-                  type="number"
-                  value={question.slider_max}
-                  onChange={(e) => onChange({ slider_max: parseInt(e.target.value) || 100 })}
-                />
+                <NumberField aria-label="Max value" value={question.slider_max} onChange={(slider_max) => onChange({ slider_max })} />
               </div>
               <div>
                 <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Correct answer</label>
-                <Input
-                  type="number"
-                  value={question.slider_answer}
-                  onChange={(e) => onChange({ slider_answer: parseInt(e.target.value) || 0 })}
-                />
+                <NumberField aria-label="Correct answer" value={question.slider_answer} onChange={(slider_answer) => onChange({ slider_answer })} />
               </div>
             </div>
             <div className="p-3 rounded-lg bg-card/50 border border-border">
@@ -1028,6 +1087,7 @@ function QuestionCard({
                 <span className="font-bold text-foreground tabular-nums">{Math.round(question.time_limit_ms / 1000)}s</span>
               </label>
               <RangeInput
+                aria-label="Time limit"
                 min={5000}
                 max={120000}
                 step={5000}
@@ -1046,13 +1106,13 @@ function QuestionCard({
                 Points
                 <HelpTip>{isSlider ? 'The closer the guess, the more points.' : isReorder ? 'Points for the share of items in the right place.' : isRevealType(question.type) ? 'Points for a right answer; fewer as more of the picture shows.' : question.type === 'blanks' ? 'Each right blank gives its share of the points.' : 'Points for a right answer.'}</HelpTip>
               </label>
-              <Input
-                type="number"
+              <NumberField
+                aria-label="Points"
                 min={100}
                 max={10000}
                 step={100}
                 value={question.points_value}
-                onChange={(e) => onChange({ points_value: Math.max(100, parseInt(e.target.value) || 1000) })}
+                onChange={(points_value) => onChange({ points_value })}
                 className="h-9"
               />
             </div>

@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Check, X, Trophy, Zap, Users, Loader2, Info, ArrowRight, ArrowUp, ArrowDown, Type, GripVertical } from 'lucide-react';
 import { isRightOption, supabase, type Session, type Player, type Question } from '@/lib/supabase';
 import { getPlayerLobbyCode, getServerOffset, getPlayerQuestions, getPlayerStats, submitAnswer as submitAnswerRpc, type AnswerPayload, type PlayerQuestionStats } from '@/lib/game-api';
+import { LockedIn, TimedOut } from '@/components/timed-out';
 import { HeaderEnd } from '@/components/header-controls';
 import { Button } from '@/components/ui/button';
 import { RangeInput } from '@/components/ui/range-input';
@@ -49,9 +50,11 @@ export default function PlayPage() {
   const [openText, setOpenText] = useState('');
   const [blankTexts, setBlankTexts] = useState<string[]>([]);
   const [hasAnswered, setHasAnswered] = useState(false);
+  // The time ran out before this player answered.
+  const [timedOut, setTimedOut] = useState(false);
   const [timeLeft, setTimeLeft] = useState(0);
-  const [lastPoints, setLastPoints] = useState<number | null>(null);
-  const [lastCorrect, setLastCorrect] = useState<boolean | null>(null);
+  // Bumped when an answer could not be sent, to start the countdown again.
+  const [retry, setRetry] = useState(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const questionStartRef = useRef<number>(0);
   const serverOffsetRef = useRef(0);
@@ -86,6 +89,11 @@ export default function PlayPage() {
     // One order of the answers per game, the same the host shows.
     setQuestions(qs.map((x) => shuffleOptions(x, `${sessionId}:${x.id}`)));
     setPlayers((pls || []) as Player[]);
+    // Reloaded after answering: the question stays locked.
+    if (session.status === 'question' && (pl as Player).last_answered_index === session.current_question_index) {
+      answeredRef.current = true;
+      setHasAnswered(true);
+    }
     setLoading(false);
   }, [sessionId, router, toast]);
 
@@ -158,9 +166,8 @@ export default function PlayPage() {
         setOpenText('');
         setBlankTexts([]);
         setHasAnswered(false);
+        setTimedOut(false);
         answeredRef.current = false;
-        setLastPoints(null);
-        setLastCorrect(null);
       }
       setSession(newSess);
     };
@@ -269,6 +276,7 @@ export default function PlayPage() {
       setTimeLeft(remaining);
       if (remaining <= 0 && !answeredRef.current) {
         if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
+        setTimedOut(true);
         setHasAnswered(true);
       }
     }, 100);
@@ -277,7 +285,7 @@ export default function PlayPage() {
       if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.status, session?.current_question_index, session?.question_started_at]);
+  }, [session?.status, session?.current_question_index, session?.question_started_at, retry]);
 
   const sendAnswer = async (payload: AnswerPayload) => {
     if (!session || !player) return;
@@ -285,13 +293,15 @@ export default function PlayPage() {
     if (error || !result) {
       const expected = error?.code === '23505' || error?.message === 'too_late' || error?.message === 'not_accepting_answers';
       if (!expected) {
-        toast({ title: 'Failed to submit answer', description: error?.message, variant: 'destructive' });
+        toast({ title: 'Answer not sent', description: 'Check your connection and send it again.', variant: 'destructive' });
+        answeredRef.current = false;
+        setHasAnswered(false);
+        setChosenIndex(null);
+        setChosenMany([]);
+        setSliderValue(null);
+        setRetry((n) => n + 1);
       }
-      return;
     }
-    setPlayer({ ...player, score: result.score });
-    setLastPoints(result.points);
-    setLastCorrect(result.is_correct);
   };
 
   const stopTimer = () => {
@@ -400,6 +410,7 @@ export default function PlayPage() {
           </div>
         </div>
 
+        <TimedOut.Provider value={timedOut}>
         {session.status === 'lobby' && (
           <LobbyWaitingView code={getPlayerLobbyCode(sessionId) ?? ''} nickname={player.nickname} players={players} />
         )}
@@ -475,10 +486,8 @@ export default function PlayPage() {
             totalQuestions={scorableTotal}
             players={players}
             currentPlayerId={player.id}
-            lastPoints={lastPoints}
             stats={playerStats}
             questions={questions}
-            lastCorrect={lastCorrect}
             chosenIndex={chosenIndex}
             chosenMany={chosenMany}
             sliderValue={sliderValue}
@@ -488,6 +497,7 @@ export default function PlayPage() {
             isFinished={session.status === 'finished'}
           />
         )}
+        </TimedOut.Provider>
       </div>
     </div>
   );
@@ -609,7 +619,7 @@ function PlayerQuestionView({
 
       {hasAnswered && (
         <div className="text-center mt-6 animate-pop">
-          <p className="text-muted-foreground">Answer locked in. Waiting for others...</p>
+          <p className="text-muted-foreground"><LockedIn>Answer locked in. Waiting for others...</LockedIn></p>
         </div>
       )}
     </div>
@@ -678,7 +688,7 @@ function PlayerSliderView({
 
       {hasAnswered && (
         <div className="text-center mt-6 animate-pop">
-          <p className="text-muted-foreground">Answer locked in: <span className="font-bold text-foreground">{sliderValue}</span>. Waiting for others...</p>
+          <p className="text-muted-foreground"><LockedIn>Answer locked in: <span className="font-bold text-foreground">{sliderValue}</span>. Waiting for others...</LockedIn></p>
         </div>
       )}
     </div>
@@ -779,8 +789,8 @@ function PlayerReorderView({
                 <span className="flex-1 font-medium">{question.options[optIdx]}</span>
                 {!hasAnswered && (
                   <div className="flex flex-col gap-0.5 shrink-0">
-                    <button onClick={() => move(pos, pos - 1)} disabled={pos === 0} className="text-muted-foreground hover:text-foreground disabled:opacity-30"><ArrowUp className="w-4 h-4" /></button>
-                    <button onClick={() => move(pos, pos + 1)} disabled={pos === order.length - 1} className="text-muted-foreground hover:text-foreground disabled:opacity-30"><ArrowDown className="w-4 h-4" /></button>
+                    <button onClick={() => move(pos, pos - 1)} disabled={pos === 0} aria-label="Move item up" className="p-1 text-muted-foreground hover:text-foreground disabled:opacity-30"><ArrowUp className="w-4 h-4" /></button>
+                    <button onClick={() => move(pos, pos + 1)} disabled={pos === order.length - 1} aria-label="Move item down" className="p-1 text-muted-foreground hover:text-foreground disabled:opacity-30"><ArrowDown className="w-4 h-4" /></button>
                   </div>
                 )}
               </div>
@@ -797,7 +807,7 @@ function PlayerReorderView({
         </div>
       )}
       {hasAnswered && (
-        <div className="text-center text-muted-foreground text-sm">Answer locked in — waiting for results...</div>
+        <div className="text-center text-muted-foreground text-sm"><LockedIn>Answer locked in — waiting for results...</LockedIn></div>
       )}
     </div>
   );
@@ -848,22 +858,24 @@ function PlayerOpenView({
         </div>
       )}
       {hasAnswered && (
-        <div className="text-center text-muted-foreground text-sm">Answer submitted — waiting for results...</div>
+        <div className="text-center text-muted-foreground text-sm"><LockedIn>Answer submitted — waiting for results...</LockedIn></div>
       )}
     </div>
   );
 }
 
 function PlayerLeaderboardView({
-  question, questionNumber, totalQuestions, players, currentPlayerId, lastPoints, lastCorrect, chosenIndex, chosenMany, sliderValue, reorderOrder, openText, blankTexts, isFinished, stats, questions,
+  question, questionNumber, totalQuestions, players, currentPlayerId, chosenIndex, chosenMany, sliderValue, reorderOrder, openText, blankTexts, isFinished, stats, questions,
 }: {
-  question: Question; questionNumber: number; totalQuestions: number; players: Player[]; currentPlayerId: string; lastPoints: number | null; lastCorrect: boolean | null; chosenIndex: number | null; chosenMany: number[]; sliderValue: number | null; reorderOrder: number[]; openText: string; blankTexts: string[]; isFinished: boolean; stats: PlayerQuestionStats[]; questions: Question[];
+  question: Question; questionNumber: number; totalQuestions: number; players: Player[]; currentPlayerId: string; chosenIndex: number | null; chosenMany: number[]; sliderValue: number | null; reorderOrder: number[]; openText: string; blankTexts: string[]; isFinished: boolean; stats: PlayerQuestionStats[]; questions: Question[];
 }) {
   const myRank = players.findIndex((p) => p.id === currentPlayerId) + 1;
   const isInfo = question.type === 'info';
   const isSlider = question.type === 'slider';
   const isReorder = question.type === 'reorder';
   const isOpen = question.type === 'open';
+
+  const mine = stats.find((x) => x.question_index === questions.findIndex((q) => q.id === question.id));
 
   return (
     <div>
@@ -939,17 +951,17 @@ function PlayerLeaderboardView({
             </CardContent>
           </Card>
 
-          <PlayerQuestionStatsLine stats={stats.find((x) => x.question_index === questions.findIndex((q) => q.id === question.id))} />
+          <PlayerQuestionStatsLine stats={mine} />
 
-          {lastCorrect !== null && (
+          {mine && mine.mine !== null && (
             <div className={cn(
               'text-center mb-4 p-4 rounded-xl border animate-pop',
-              lastCorrect ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-rose-500/40 bg-rose-500/10'
+              mine.mine ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-rose-500/40 bg-rose-500/10'
             )}>
-              {lastCorrect ? (
-                <p className="font-bold text-emerald-300">Correct! +{lastPoints?.toLocaleString()} points</p>
+              {mine.mine ? (
+                <p className="font-bold text-emerald-300">Correct! +{mine.mine_points?.toLocaleString()} points</p>
               ) : (
-                <p className="font-bold text-rose-300">{lastPoints && lastPoints > 0 ? `+${lastPoints.toLocaleString()} points` : 'No points'}</p>
+                <p className="font-bold text-rose-300">{mine.mine_points && mine.mine_points > 0 ? `+${mine.mine_points.toLocaleString()} points` : 'No points'}</p>
               )}
             </div>
           )}

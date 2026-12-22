@@ -270,3 +270,17 @@
 html {
   transition: background-color 0.4s ease;
 }
+
+/* Small coloured text needs a lighter shade than filled buttons to stay readable. */
+.text-primary { color: color-mix(in srgb, hsl(var(--primary)) 55%, white); }
+
+/* Home and host screens keep the same proportions at half and full window width. */
+html:has(.scale-screen) { font-size: clamp(16px, 1.25vw, 24px); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

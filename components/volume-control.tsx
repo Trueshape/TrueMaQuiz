@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useCloseOutside } from '@/hooks/use-close-outside';
 import { Volume2, VolumeX } from 'lucide-react';
 import { useAudio } from '@/components/audio-provider';
 import { cn } from '@/lib/utils';
@@ -12,13 +13,8 @@ export function VolumeControl() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, []);
+  const closePanel = useCallback(() => setOpen(false), []);
+  useCloseOutside(ref, closePanel);
 
   const level = isMuted ? 0 : volume;
   const Icon = level === 0 ? VolumeX : Volume2;
@@ -44,7 +40,7 @@ export function VolumeControl() {
           'transition-all duration-200',
           open
             ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 scale-95 -translate-y-2 pointer-events-none'
+            : 'invisible opacity-0 scale-95 -translate-y-2 pointer-events-none'
         )}
       >
         <div className="flex items-center gap-3">
