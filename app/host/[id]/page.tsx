@@ -410,7 +410,7 @@ function LobbyView({ code, players, onStart }: { code: string; players: Player[]
           <p className="text-sm text-muted-foreground mb-2">Room code</p>
           <div className="text-6xl font-extrabold tracking-[0.3em] font-mono mb-6 text-gradient">{code}</div>
           <p className="text-sm text-muted-foreground mb-1">Players visit</p>
-          <p className="text-sm font-mono text-primary mb-6">{typeof window !== 'undefined' ? window.location.host : ''}/join/{code}</p>
+          <p className="text-lg font-mono text-primary mb-6 break-all">{typeof window !== 'undefined' ? window.location.host : ''}/join/{code}</p>
           <div className="flex items-center justify-center gap-2 text-muted-foreground">
             <Users className="w-4 h-4" />
             <span className="text-2xl font-bold text-foreground">{players.length}</span>

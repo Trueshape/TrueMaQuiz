@@ -1,4 +1,7 @@
 import { lookup } from 'node:dns/promises';
+import type { IncomingMessage } from 'node:http';
+import { get } from 'node:https';
+import type { LookupFunction } from 'node:net';
 import { createClient } from '@supabase/supabase-js';
 import { DEZOOM_STEP_MS, isAllowedImageUrl, isPublicIp, normalizePicture, renderBlocky, renderDezoom, type RevealSource } from '@/lib/reveal-render';
 
@@ -18,28 +21,35 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Pictures already downloaded and normalized, while this server instance lives (players ask every second).
 const pictures = new Map<string, Buffer>();
 
-/** True when every address the host name resolves to is public (a public name can point inside). */
-async function resolvesToPublic(url: string): Promise<boolean> {
-  const addresses = await lookup(new URL(url).hostname, { all: true }).catch(() => []);
-  return addresses.length > 0 && addresses.every((a) => isPublicIp(a.address));
-}
+/** The address the connection will use is the one checked, so the name cannot change in between. */
+const publicOnly: LookupFunction = (host, options, callback) => {
+  // Node's types leave out the family argument and the list form, both of which it accepts.
+  const done = callback as unknown as (error: Error | null, address: unknown, family?: number) => void;
+  lookup(host, { all: true }).then(
+    (addresses) => {
+      if (!addresses.length || !addresses.every((a) => isPublicIp(a.address))) return done(new Error('private_address'), '');
+      if (options.all) done(null, addresses);
+      else done(null, addresses[0].address, addresses[0].family);
+    },
+    (error) => done(error, ''),
+  );
+};
+
+const request = (url: string) =>
+  new Promise<IncomingMessage>((resolve, reject) => {
+    get(url, { lookup: publicOnly, signal: AbortSignal.timeout(8000) }, resolve).on('error', reject);
+  });
 
 /** The body, or null as soon as it passes the limit (a server may not declare its length). */
-async function readUpTo(res: Response, limit: number): Promise<Buffer | null> {
-  const chunks: Uint8Array[] = [];
+async function readUpTo(res: IncomingMessage, limit: number): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
   let size = 0;
-  const reader = res.body?.getReader();
-  if (!reader) return null;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks);
-    size += value.length;
-    if (size > limit) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
+  for await (const chunk of res) {
+    size += chunk.length;
+    if (size > limit) return null;
+    chunks.push(chunk as Buffer);
   }
+  return Buffer.concat(chunks);
 }
 
 // Requests per player in the current ten seconds, on this server instance.
@@ -61,15 +71,20 @@ async function getPicture(start: string): Promise<Buffer | null> {
   if (hit) return hit;
   let url = start;
   for (let hop = 0; hop < 4; hop++) {
-    if (!isAllowedImageUrl(url) || !(await resolvesToPublic(url))) return null;
-    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
-    if (res.status >= 300 && res.status < 400) {
-      const next = res.headers.get('location');
+    if (!isAllowedImageUrl(url)) return null;
+    const res = await request(url);
+    const status = res.statusCode ?? 0;
+    if (status >= 300 && status < 400) {
+      res.resume();
+      const next = res.headers.location;
       if (!next) return null;
       url = new URL(next, url).toString();
       continue;
     }
-    if (!res.ok || Number(res.headers.get('content-length') ?? 0) > MAX_BYTES) return null;
+    if (status !== 200 || Number(res.headers['content-length'] ?? 0) > MAX_BYTES) {
+      res.destroy();
+      return null;
+    }
     const buf = await readUpTo(res, MAX_BYTES);
     if (!buf) return null;
     const picture = await normalizePicture(buf);

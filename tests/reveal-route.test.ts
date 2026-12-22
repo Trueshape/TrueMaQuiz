@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -5,6 +7,17 @@ const rpc = vi.hoisted(() => vi.fn());
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ rpc }) }));
 const lookup = vi.hoisted(() => vi.fn());
 vi.mock('node:dns/promises', () => ({ lookup }));
+// The web: resolves the name through the route's own lookup, then answers with whatever "web" returns.
+const web = vi.hoisted(() => vi.fn());
+vi.mock('node:https', () => ({
+  get: (url: string, options: { lookup: (h: string, o: object, cb: (e: Error | null) => void) => void }, done: (res: unknown) => void) => {
+    const request = new EventEmitter();
+    options.lookup(new URL(url).hostname, {}, (error) => (error ? request.emit('error', error) : done(web(url))));
+    return request;
+  },
+}));
+const answer = (statusCode: number, body?: Buffer, headers: Record<string, string> = {}) =>
+  Object.assign(Readable.from(body ? [body] : []), { statusCode, headers });
 
 import { POST } from '@/app/api/reveal/route';
 
@@ -24,11 +37,11 @@ beforeEach(() => {
   lookup.mockResolvedValue([{ address: '93.184.215.14', family: 4 }]);
   // A new picture address per test, so the in-memory picture cache does not hide a download.
   counter++;
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.startsWith('https://img.example.com/') ? new Response(new Uint8Array(picture)) : new Response('', { status: 404 }))));
+  web.mockReset();
+  web.mockImplementation((url: string) => (url.startsWith('https://img.example.com/') ? answer(200, picture) : answer(404)));
 });
 afterEach(() => {
   vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
 });
 
 const source = (over: Record<string, unknown> = {}) => ({
@@ -66,21 +79,27 @@ describe('POST /api/reveal', () => {
   it('does not download pictures from internal addresses', async () => {
     rpc.mockResolvedValue({ data: source({ image_url: 'https://169.254.169.254/latest/meta-data' }), error: null });
     expect((await ask(ids)).status).toBe(502);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(web).not.toHaveBeenCalled();
   });
 
   it('does not follow a redirect to an internal address', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/secret' } })));
+    web.mockImplementation(() => answer(302, undefined, { location: 'http://127.0.0.1/secret' }));
     rpc.mockResolvedValue({ data: source(), error: null });
     expect((await ask(ids)).status).toBe(502);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(web).toHaveBeenCalledTimes(1);
   });
 
   it('does not download from a public name that points to an internal address', async () => {
     lookup.mockResolvedValue([{ address: '93.184.215.14', family: 4 }, { address: '10.0.0.5', family: 4 }]);
     rpc.mockResolvedValue({ data: source(), error: null });
     expect((await ask(ids)).status).toBe(502);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(web).not.toHaveBeenCalled();
+  });
+
+  it('stops reading a picture larger than the limit', async () => {
+    web.mockImplementation(() => answer(200, Buffer.alloc(10 * 1024 * 1024 + 1)));
+    rpc.mockResolvedValue({ data: source(), error: null });
+    expect((await ask(ids)).status).toBe(502);
   });
 
   it('says so when the server is not configured', async () => {
